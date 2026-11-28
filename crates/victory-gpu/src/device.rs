@@ -233,6 +233,37 @@ extern "system" fn node_count(_: This) -> u32 {
     1
 }
 
+#[cfg(windows)]
+fn host_format(format: u32) -> u32 {
+    // The console uses a few formats that already have host equivalents.
+    // Reuse the same mapping as resource creation so a feature query asks
+    // about the format that will actually be allocated.
+    resource::target_format(resource::pc_format(format))
+}
+
+#[cfg(windows)]
+fn host_format_support(format: u32) -> Option<(u32, u32)> {
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
+
+    let host = crate::host::host()?;
+    let mut support = D3D12_FEATURE_DATA_FORMAT_SUPPORT {
+        Format: DXGI_FORMAT(host_format(format) as i32),
+        ..Default::default()
+    };
+    // SAFETY: a plain host-device query into our initialized structure.
+    unsafe {
+        host.device
+            .CheckFeatureSupport(
+                D3D12_FEATURE_FORMAT_SUPPORT,
+                (&raw mut support).cast(),
+                size_of_val(&support) as u32,
+            )
+            .ok()?;
+    }
+    Some((support.Support1.0, support.Support2.0))
+}
+
 /// Feature query 2: the highest of the requested feature levels we support.
 #[repr(C)]
 struct FeatureLevels {
@@ -306,18 +337,60 @@ extern "system" fn check_feature_support(
         FORMAT_SUPPORT => {
             // SAFETY: checked size and non-null.
             let q = unsafe { &mut *data.cast::<[u32; 3]>() };
-            // shortcut: every use of every format; answer from the host
-            // device once there is one.
-            q[1] = 0x7fff_ffff;
-            q[2] = 0xffff;
+            #[cfg(windows)]
+            {
+                if let Some((support1, support2)) = host_format_support(q[0]) {
+                    q[1] = support1;
+                    q[2] = support2;
+                } else {
+                    // An unknown console-only format, an unavailable host
+                    // device, or a format the host driver rejects is not
+                    // something this translation can safely advertise.
+                    q[1] = 0;
+                    q[2] = 0;
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                q[1] = 0;
+                q[2] = 0;
+            }
             S_OK
         }
         MULTISAMPLE => {
             // SAFETY: checked size and non-null.
             let q = unsafe { &mut *data.cast::<[u32; 4]>() };
-            // Format, sample count, flags in; one quality level out for the
-            // counts the hardware has.
-            q[3] = u32::from(matches!(q[1], 1 | 2 | 4 | 8));
+            #[cfg(windows)]
+            {
+                use windows::Win32::Graphics::Direct3D12::*;
+                use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
+
+                let supported = crate::host::host().and_then(|host| {
+                    let format = host_format(q[0]);
+                    let mut levels = D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS {
+                        Format: DXGI_FORMAT(format as i32),
+                        SampleCount: q[1],
+                        Flags: D3D12_MULTISAMPLE_QUALITY_LEVEL_FLAGS(q[2]),
+                        NumQualityLevels: 0,
+                    };
+                    // SAFETY: the host query writes the structure we own.
+                    unsafe {
+                        host.device
+                            .CheckFeatureSupport(
+                                D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS,
+                                (&raw mut levels).cast(),
+                                size_of_val(&levels) as u32,
+                            )
+                            .ok()?;
+                    }
+                    Some(levels.NumQualityLevels)
+                });
+                q[3] = supported.unwrap_or(0);
+            }
+            #[cfg(not(windows))]
+            {
+                q[3] = 0;
+            }
             S_OK
         }
         _ => feature_levels(data),
