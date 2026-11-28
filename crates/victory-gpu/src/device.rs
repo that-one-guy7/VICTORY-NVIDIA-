@@ -636,6 +636,78 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn format_and_multisample_queries_match_the_host_driver() {
+        use windows::Win32::Graphics::Direct3D12::*;
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
+
+        let Some(host) = crate::host::host() else {
+            return; // no host GPU here
+        };
+        type Check = extern "system" fn(This, u32, *mut c_void, u32) -> HRESULT;
+        let device = super::device();
+        let check = slot::<Check>(device, 0x68);
+
+        // R8G8B8A8_UNORM is a widely supported baseline format. Compare the
+        // virtual device's answer with the exact host query.
+        let mut actual = [28u32, 0, 0];
+        assert_eq!(
+            check(device, 3, (&raw mut actual).cast(), size_of_val(&actual) as u32),
+            S_OK
+        );
+        let mut expected = D3D12_FEATURE_DATA_FORMAT_SUPPORT {
+            Format: DXGI_FORMAT(28),
+            ..Default::default()
+        };
+        // SAFETY: the host query writes the structure we own.
+        let expected_ok = unsafe {
+            host.device.CheckFeatureSupport(
+                D3D12_FEATURE_FORMAT_SUPPORT,
+                (&raw mut expected).cast(),
+                size_of_val(&expected) as u32,
+            )
+        }
+        .is_ok();
+        let expected = if expected_ok {
+            [expected.Support1.0, expected.Support2.0]
+        } else {
+            [0, 0]
+        };
+        assert_eq!([actual[1], actual[2]], expected);
+
+        // A single-sample query is also valid for the baseline format.
+        let mut actual = [28u32, 1, 0, 99];
+        assert_eq!(
+            check(device, 4, (&raw mut actual).cast(), size_of_val(&actual) as u32),
+            S_OK
+        );
+        let mut expected = D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS {
+            Format: DXGI_FORMAT(28),
+            SampleCount: 1,
+            Flags: D3D12_MULTISAMPLE_QUALITY_LEVEL_FLAGS(0),
+            NumQualityLevels: 0,
+        };
+        // SAFETY: the host query writes the structure we own.
+        let expected_ok = unsafe {
+            host.device.CheckFeatureSupport(
+                D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS,
+                (&raw mut expected).cast(),
+                size_of_val(&expected) as u32,
+            )
+        }
+        .is_ok();
+        assert_eq!(actual[3], if expected_ok { expected.NumQualityLevels } else { 0 });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn console_depth_formats_are_mapped_before_host_feature_queries() {
+        assert_eq!(host_format(118), 45);
+        assert_eq!(host_format(119), 46);
+        assert_eq!(host_format(120), 47);
+    }
+
     #[test]
     fn virtual_memory_configuration_reports_user_space() {
         let mut config = VirtualMemory {
