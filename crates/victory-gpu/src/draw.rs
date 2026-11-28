@@ -1949,6 +1949,12 @@ impl State {
             self.host_pipeline = p.pso.as_raw() as usize;
             // The title may release the pipeline before it submits the list.
             list.bind_pipeline(&p.name, &p.pso, &p.root);
+            // A replayed list restores dynamic state before the next draw
+            // binds its PSO. Re-apply the range after the bind so a pipeline
+            // change cannot leave this graphics draw at the default bounds.
+            if !compute && let Some([min, max]) = self.depth_bounds {
+                crate::draw::depth_bounds(list, min, max);
+            }
         }
         for stage in &p.stages {
             let t = stage.translated();
