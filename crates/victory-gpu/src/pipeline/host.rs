@@ -1292,6 +1292,20 @@ mod tests {
             super::super::library::LOADED.load(Ordering::Relaxed) > loaded,
             "the depth-bounds pipeline was compiled again instead of loaded from the library"
         );
+        // Exercise the same state bind path used by draws. In particular,
+        // replay restores the dynamic bounds before this PSO is selected.
+        let draw_pipeline = HostPipeline {
+            compute: false,
+            mesh: false,
+            pso: pso.clone(),
+            root: root.clone(),
+            stages: Vec::new(),
+            slots: 0,
+            inputs: Vec::new(),
+            rects: false,
+            name: "depth bounds test".into(),
+            state: g.describe(),
+        };
 
         // Execute two draws against a depth buffer cleared to 0.5:
         // 1) bounds [0.6, 1.0] -> rejected (target stays 0)
@@ -1413,8 +1427,10 @@ mod tests {
                 list.list.OMSetRenderTargets(1, Some(&rtv), false, Some(&dsv));
                 list.list.RSSetViewports(&[vp]);
                 list.list.RSSetScissorRects(&[rect]);
-                list.list.SetGraphicsRootSignature(&root);
-                list.list.SetPipelineState(&pso);
+                assert!(
+                    state.bind(&list, &draw_pipeline, false),
+                    "depth-bounds test pipeline should bind"
+                );
                 list.list
                     .IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                 list.list.DrawInstanced(3, 1, 0, 0);
