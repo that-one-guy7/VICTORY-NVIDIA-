@@ -261,7 +261,7 @@ fn host_format_support(format: u32) -> Option<(u32, u32)> {
             )
             .ok()?;
     }
-    Some((support.Support1.0, support.Support2.0))
+    Some((support.Support1.0 as u32, support.Support2.0 as u32))
 }
 
 /// Feature query 2: the highest of the requested feature levels we support.
@@ -370,7 +370,7 @@ extern "system" fn check_feature_support(
                     let mut levels = D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS {
                         Format: DXGI_FORMAT(format as i32),
                         SampleCount: q[1],
-                        Flags: D3D12_MULTISAMPLE_QUALITY_LEVEL_FLAGS(q[2]),
+                        Flags: D3D12_MULTISAMPLE_QUALITY_LEVEL_FLAGS(q[2] as i32),
                         NumQualityLevels: 0,
                     };
                     // SAFETY: the host query writes the structure we own.
@@ -670,7 +670,7 @@ mod tests {
         }
         .is_ok();
         let expected = if expected_ok {
-            [expected.Support1.0, expected.Support2.0]
+            [expected.Support1.0 as u32, expected.Support2.0 as u32]
         } else {
             [0, 0]
         };
